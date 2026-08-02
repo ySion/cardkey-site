@@ -48,39 +48,78 @@ CARDKEY_API_KEY=ck_你的加货key
 
 数据落在宿主机 `./data/`（volume 挂载），容器重建不丢。备份直接备份这个目录。
 
-### nginx 反代
+### 反代：和已有 Caddy 共存
 
-```nginx
-server {
-    listen 80;
-    server_name cdk.dstopology.com;
+如果机器上已经有 Caddy 占着 80/443（比如别的项目在跑），最干净的做法是让 cardkey
+容器**加入 Caddy 的网络、完全不暴露端口到宿主机**，由 Caddy 用容器名反代。
 
-    location / {
-        proxy_pass http://127.0.0.1:8870;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        # 兑换要逐个探活，一批卡可能跑上一分钟，超时给足
-        proxy_read_timeout  300s;
-        proxy_send_timeout  300s;
-    }
+`docker-compose.override.yml`（本机配置，不进仓库）：
+
+```yaml
+services:
+  cardkey:
+    ports: !override []          # 不暴露到宿主机，只有 Caddy 能访问
+    networks: [caddy]
+
+networks:
+  caddy:
+    external: true
+    name: <caddy 所在的 docker 网络名>
+```
+
+Caddyfile 追加：
+
+```caddy
+cdk.example.com {
+	reverse_proxy cardkey-site:8870 {
+		transport http {
+			read_timeout 300s      # 兑换要逐个探活，一批卡可能跑一分钟以上
+			write_timeout 300s
+		}
+	}
 }
+```
+
+改完 **先校验再热重载**，不要 restart（会中断同一个 Caddy 上的其他站点）：
+
+```bash
+docker exec <caddy> caddy validate --config /etc/caddy/Caddyfile
+docker exec -w /etc/caddy <caddy> caddy reload --config /etc/caddy/Caddyfile
 ```
 
 服务端限流按真实访客 IP 算：优先读 `CF-Connecting-IP`，其次 `X-Forwarded-For`。
 
-### Cloudflare 设置（三条都要做）
+### Cloudflare 设置
 
-1. DNS 里 `cdk` 记录指向服务器 IP，**开橙云代理**
-2. SSL/TLS 模式设 **Full**（源站只有 80 时用 Flexible，但更推荐给源站配证书走 Full strict）
+1. DNS 里加记录指向服务器 IP，**开橙云代理**
+2. SSL/TLS 模式 **Full** 或 **Full (strict)**
 3. **源站防火墙只放行 Cloudflare 回源 IP 段**，其余拒绝
 
 第 3 条最容易漏也最致命：不做的话，别人拿到源站 IP 就能绕过 Cloudflare 直连，
 HTTPS、WAF、限流全部失效，后台和加货 API 等于裸奔。
 
-> 后台路径建议用 `ADMIN_PATH` 换掉默认值，再在 Cloudflare 加一条只允许你自己 IP
+> 后台路径务必用 `ADMIN_PATH` 换成随机值，再在 Cloudflare 加一条只允许你自己 IP
 > 访问该路径的规则。
+
+## 部署时踩过的坑
+
+**别给 Caddy 写 `tls internal`。** 直觉上会觉得「CF 橙云会拦截 ACME 挑战，所以只能自签」，
+实际相反：HTTP-01 挑战能正常穿过 Cloudflare，Caddy 几秒就签下 Let's Encrypt 真证书。
+写了 `tls internal` 反而用自签证书，Cloudflare 在 Full (strict) 下拒绝，返回 **526**。
+去掉它让 Caddy 自动申请即可。
+
+**`data/` 里的文件属主是 root。** 容器内进程以 root 运行，写出来的 `stock.json` /
+`cards.json` 就是 `root:root 644`，宿主机上的普通用户改不动（重定向会静默失败）。
+要清数据用容器身份：
+
+```bash
+docker compose stop
+docker run --rm -v "$PWD/data:/d" alpine sh -c 'echo "{\"items\": []}" > /d/stock.json'
+docker compose start
+```
+
+**清数据要等容器完全停止。** 服务退出时会把内存里的状态再落盘一次，
+容器没停干净就改文件，启动后会被覆盖回去。
 
 ## 开放 API
 
