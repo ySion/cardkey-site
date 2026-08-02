@@ -30,6 +30,7 @@ Content-Type: application/json
 | 字段 | 必填 | 说明 |
 |---|---|---|
 | `text` | 是 | 库存内容，一行一条。也接受数组 `["行1","行2"]` |
+| `provider_name` | 否 | **供应商标记**，用于分供应商核算账单。也认 `provider` / `supplier` |
 | `prefix` | 否 | 卡密前缀，默认 `KM` |
 | `note` | 否 | 备注 |
 | `batch` | 否 | 批次名，不填自动按时间生成 |
@@ -48,6 +49,7 @@ key 放请求头 `X-API-Key`（也支持 body 的 `api_key` 字段，但别放 U
   "card_count": 2,                         // 生成的卡密数（== added）
   "cards": ["KM-VF86-M7AD-99HV-EKKW", "KM-EWYQ-BQW2-FT5F-GUBD"],
   "batch": "api-20260802-080544",
+  "provider_name": "供应商甲",             // 回显，方便确认标对了
   "stock": { "total": 2, "available": 2, "...": 0 }
 }
 ```
@@ -57,6 +59,19 @@ key 放请求头 `X-API-Key`（也支持 body 的 `api_key` 字段，但别放 U
 
 > 卡密**不预绑**到具体某条库存，兑换时才绑。这样某条货是死号时还能探活换别的，
 > 不会因为预绑死在一条坏数据上。
+
+**供应商标记（对账用）**
+
+有多个供货来源时，加货带上 `provider_name`，标记会落到**每一条库存**上：
+
+```json
+{"text": "...", "provider_name": "供应商甲"}
+```
+
+之后在后台「供应商核算」表里就能按供应商看到：供货多少、已售多少、
+死号/耗尽多少、**坏号率**多少 —— 对账结算直接看这张表。
+
+不填就是「未标记」，不影响使用；已有的老数据也归到「未标记」一组，不会丢。
 
 **格式**
 
@@ -143,10 +158,10 @@ Content-Type: application/json
 KEY=ck_live_你的key
 BASE=https://cdk.dstopology.com
 
-# 加货
+# 加货（带供应商标记，用于对账）
 curl -X POST $BASE/api/pub/stock \
   -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
-  -d '{"text":"a@icloud.com----https://mail/x----eyJhbGciOi..."}'
+  -d '{"text":"a@icloud.com----https://mail/x----eyJhbGciOi...","provider_name":"供应商甲"}'
 
 # 查库存
 curl $BASE/api/pub/stats
@@ -178,9 +193,10 @@ def _post(path: str, payload: dict, key: str | None = None) -> dict:
     return json.load(urllib.request.urlopen(req, timeout=120))
 
 
-def add_stock(lines: list[str]) -> dict:
-    """加货，返回等量卡密。"""
-    return _post("/api/pub/stock", {"text": "\n".join(lines)}, KEY)
+def add_stock(lines: list[str], provider: str = "") -> dict:
+    """加货，返回等量卡密。provider 是供应商标记，用于对账核算。"""
+    return _post("/api/pub/stock",
+                 {"text": "\n".join(lines), "provider_name": provider}, KEY)
 
 
 def redeem(keys: list[str]) -> list[dict]:
@@ -193,7 +209,7 @@ def stock_count() -> int:
     return json.load(urllib.request.urlopen(req, timeout=15))["available"]
 
 
-r = add_stock(["a@icloud.com----https://mail/x----eyJ..."])
+r = add_stock(["a@icloud.com----https://mail/x----eyJ..."], provider="供应商甲")
 print(r["cards"], "剩余", stock_count())
 ```
 
