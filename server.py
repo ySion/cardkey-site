@@ -283,8 +283,16 @@ class Handler(BaseHTTPRequestHandler):
                 return send_json(self, 200, {"ok": True, **store.list_stock(
                     status=(qs.get("status") or [None])[0],
                     q=(qs.get("q") or [None])[0],
+                    provider=(qs.get("provider") or [None])[0],
                     limit=int((qs.get("limit") or ["100"])[0]),
                     offset=int((qs.get("offset") or ["0"])[0]))})
+            if path == "/api/admin/providers":
+                # 分供应商核算账单：谁供了多少、卖了多少、坏了多少
+                if not self._need_admin():
+                    return None
+                return send_json(self, 200, {"ok": True,
+                                             "providers": store.provider_stats()})
+
             if path == "/api/admin/cards":
                 if not self._need_admin():
                     return None
@@ -353,10 +361,15 @@ class Handler(BaseHTTPRequestHandler):
                 if not str(text or "").strip():
                     return send_json(self, 400, {"ok": False, "error": "缺少 text（库存内容，一行一条）"})
                 prefix = str(body.get("prefix") or API_PREFIX_DEFAULT)
+                # 供应商标记：provider_name 为主，provider / supplier 也认
+                provider = str(body.get("provider_name")
+                               or body.get("provider")
+                               or body.get("supplier") or "").strip()
                 res = store.add_stock_with_cards(
                     str(text), prefix=prefix,
                     note=str(body.get("note") or "api"),
-                    batch=str(body.get("batch") or ""))
+                    batch=str(body.get("batch") or ""),
+                    provider=provider)
                 return send_json(self, 200, {
                     "ok": True,
                     "added": res.get("added", 0),
@@ -366,6 +379,7 @@ class Handler(BaseHTTPRequestHandler):
                     "card_count": res.get("card_count", 0),
                     "cards": res.get("cards", []),
                     "batch": res.get("batch"),
+                    "provider_name": res.get("provider") or "",
                     "stock": store.stock_stats(),
                 })
 
@@ -403,7 +417,9 @@ class Handler(BaseHTTPRequestHandler):
                     return None
 
             if path == "/api/admin/stock/add":
-                res = store.add_stock(str(body.get("text") or ""))
+                res = store.add_stock(
+                    str(body.get("text") or ""),
+                    provider=str(body.get("provider_name") or body.get("provider") or ""))
                 return send_json(self, 200, {"ok": True, **res, "stock": store.stock_stats()})
 
             if path == "/api/admin/stock/status":

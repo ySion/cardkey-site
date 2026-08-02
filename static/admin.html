@@ -127,13 +127,34 @@
 
   <!-- 库存 -->
   <div class="view active" id="v-stock">
+
+    <div class="card" style="margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+        <b>供应商核算</b>
+        <span class="meta">按供应商统计供货 / 已售 / 坏号，用于对账结算</span>
+        <span style="flex:1"></span>
+        <button onclick="loadProviders()">刷新</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr>
+            <th>供应商</th><th style="width:74px">供货</th><th style="width:74px">已售</th>
+            <th style="width:74px">可用</th><th style="width:74px">死号</th>
+            <th style="width:74px">耗尽</th><th style="width:90px">坏号率</th>
+          </tr></thead>
+          <tbody id="provider-rows"><tr><td colspan="7" class="meta">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
     <div class="grid2">
       <div class="card">
         <label>补库存（一行一个：邮箱----邮件地址----AT）</label>
         <textarea id="stock-text" spellcheck="false"
           placeholder="abc@icloud.com----https://mail.example/xxx----eyJhbGciOi..."></textarea>
         <div class="row">
-          <button class="primary" onclick="addStock()">导入库存</button>
+          <input id="add-provider" placeholder="供应商名（对账用）" style="width:180px" />
+      <button class="primary" onclick="addStock()">导入库存</button>
           <span class="meta">横杠 3 个以上都认（<span class="mono">----</span> 或 <span class="mono">-----</span>）；邮箱重复自动跳过</span>
         </div>
         <div class="meta" id="stock-msg" style="margin-top:10px"></div>
@@ -150,7 +171,10 @@
               <option value="exhausted">额度耗尽</option>
               <option value="disabled">已停用</option>
             </select>
-            <input id="stock-q" placeholder="搜邮箱" style="width:150px" onkeydown="if(event.key==='Enter')loadStock()" />
+            <select id="stock-provider" onchange="loadStock()" title="按供应商筛选">
+              <option value="">全部供应商</option>
+            </select>
+            <input id="stock-q" placeholder="搜邮箱" style="width:130px" onkeydown="if(event.key==='Enter')loadStock()" />
             <button onclick="loadStock()">刷新</button>
             <button class="primary" id="btn-check" onclick="checkStock()"
               title="主动巡检可用库存，把死号和额度耗尽的提前挑出来。&#10;兑换时也会自动探活，提前清一遍能让用户少等。">批量探活</button>
@@ -158,8 +182,9 @@
         </div>
         <div class="scroll" style="margin-top:10px">
           <table>
-            <thead><tr><th>邮箱</th><th style="width:88px">状态</th>
-              <th style="width:150px">探活</th><th style="width:150px">绑定卡密</th></tr></thead>
+            <thead><tr><th>邮箱</th><th style="width:100px">供应商</th>
+              <th style="width:82px">状态</th>
+              <th style="width:140px">探活</th><th style="width:140px">绑定卡密</th></tr></thead>
             <tbody id="stock-rows"><tr><td colspan="4" class="meta">加载中…</td></tr></tbody>
           </table>
         </div>
@@ -266,7 +291,7 @@
     document.getElementById(btn.dataset.v).classList.add('active');
   }
 
-  async function refreshAll(){ await loadStats(); await loadStock(); await loadCards(); }
+  async function refreshAll(){ await loadStats(); await loadProviders(); await loadStock(); await loadCards(); }
 
   /** 探活列：verdict + 套餐 + 用量 + 时间；邮箱对不上单独标红 */
   function checkCell(c) {
@@ -294,7 +319,7 @@
         {method:'POST', body: JSON.stringify({status: f, limit: 300})});
       const su = d.summary || {};
       toast(`探活 ${d.total}：正常 ${su.ok||0} · 耗尽 ${su.exhausted||0} · 死号 ${su.dead||0} · 待重试 ${su.transient||0}`);
-      loadStats(); loadStock();
+      loadStats(); loadStock(); loadProviders();
     } catch(e) { toast('探活失败：' + e.message); }
     finally { btn.disabled = false; btn.textContent = '批量探活'; }
   }
@@ -317,7 +342,8 @@
     const text = document.getElementById('stock-text').value;
     if (!text.trim()) { toast('请先粘贴库存'); return; }
     try {
-      const d = await api('/api/admin/stock/add', {method:'POST', body: JSON.stringify({text})});
+      const d = await api('/api/admin/stock/add', {method:'POST', body: JSON.stringify(
+        {text, provider_name: (document.getElementById('add-provider').value||'').trim()})});
       let m = `导入 ${d.added} 条`;
       if (d.skipped_dup) m += ` · 邮箱重复跳过 ${d.skipped_dup}`;
       if (d.invalid) m += ` · 格式错误 ${d.invalid}`;
@@ -327,8 +353,42 @@
             d.invalid_lines.map(x=>`第 ${x.line} 行 ${esc(x.text)}`).join('<br>')
           : '');
       if (d.added) document.getElementById('stock-text').value = '';
-      toast(m); loadStats(); loadStock();
+      toast(m); loadStats(); loadStock(); loadProviders();
     } catch(e) { toast('导入失败：' + e.message); }
+  }
+
+  /** 分供应商核算：供货 / 已售 / 坏号率，用来跟供应商对账 */
+  async function loadProviders() {
+    try {
+      const d = await api('/api/admin/providers');
+      const rows = d.providers || [];
+      document.getElementById('provider-rows').innerHTML = rows.map(p => {
+        const name = p.provider
+          ? `<b>${esc(p.provider)}</b>`
+          : '<span class="meta">未标记（旧数据）</span>';
+        // 坏号率高说明这批货质量差，结算时该谈
+        const rc = p.bad_rate >= 20 ? 'bad' : (p.bad_rate >= 5 ? 'warn' : 'ok');
+        return `<tr><td>${name}</td>
+          <td><b>${p.total}</b></td>
+          <td style="color:var(--accent)"><b>${p.sold}</b></td>
+          <td>${p.available}</td>
+          <td style="color:var(--bad)">${p.dead}</td>
+          <td style="color:var(--warn)">${p.exhausted}</td>
+          <td><span class="pill ${rc}">${p.bad_rate}%</span></td></tr>`;
+      }).join('') || '<tr><td colspan="7" class="meta">还没有库存</td></tr>';
+
+      const sel = document.getElementById('stock-provider');
+      if (sel) {
+        const cur = sel.value;
+        sel.innerHTML = '<option value="">全部供应商</option>' +
+          rows.map(p => `<option value="${esc(p.provider)}">${
+            p.provider ? esc(p.provider) : '未标记'} (${p.total})</option>`).join('');
+        sel.value = cur;
+      }
+    } catch (e) {
+      document.getElementById('provider-rows').innerHTML =
+        `<tr><td colspan="7" class="meta">加载失败：${esc(e.message)}</td></tr>`;
+    }
   }
 
   async function loadStock() {
@@ -336,19 +396,25 @@
       const p = new URLSearchParams({limit:'300'});
       const f = document.getElementById('stock-filter').value;
       const q = document.getElementById('stock-q').value.trim();
+      const pv = document.getElementById('stock-provider').value;
       if (f) p.set('status', f);
       if (q) p.set('q', q);
+      if (pv) p.set('provider', pv);
       const d = await api('/api/admin/stock?' + p);
       document.getElementById('stock-rows').innerHTML = (d.items||[]).map(it=>{
         const cls = {available:'ok', assigned:'warn', checking:'warn',
                      exhausted:'warn', dead:'bad', disabled:'bad'}[it.status] || '';
         const label = {available:'可用', assigned:'已发出', checking:'检查中',
                        exhausted:'额度耗尽', dead:'死号', disabled:'已停用'}[it.status] || it.status;
+        const pv = it.provider
+          ? `<span class="pill" style="background:var(--accent-soft);color:var(--accent)">${esc(it.provider)}</span>`
+          : '<span class="meta">未标记</span>';
         return `<tr><td class="mono">${esc(it.email)}</td>
+          <td>${pv}</td>
           <td><span class="pill ${cls}">${label}</span></td>
           <td>${checkCell(it.check)}</td>
           <td class="mono meta">${esc(it.assigned_card||'—')}</td></tr>`;
-      }).join('') || '<tr><td colspan="4" class="meta">无数据</td></tr>';
+      }).join('') || '<tr><td colspan="5" class="meta">无数据</td></tr>';
       document.getElementById('stock-meta').textContent =
         `显示 ${(d.items||[]).length} / 共 ${d.total}`;
     } catch(e) { document.getElementById('stock-meta').textContent = e.message; }

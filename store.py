@@ -122,11 +122,15 @@ class Store:
 
     # ---------------- 库存 ----------------
 
-    def add_stock(self, text: str) -> dict[str, Any]:
+    def add_stock(self, text: str, *, provider: str = "") -> dict[str, Any]:
         """
         批量导入库存。返回 {added, skipped_dup, invalid, invalid_lines}。
         邮箱重复的直接跳过（同一个号不该进两次库存）。
+
+        provider 是供应商标记，落在每条库存上，用来分供应商核算账单
+        （谁供了多少、卖出多少、死了多少）。不填就是空字符串（未标记）。
         """
+        provider = str(provider or "").strip()[:60]
         added, dup, invalid = 0, 0, []
         with self._lock:
             seen = {str(it.get("email") or "").lower() for it in self._stock["items"]}
@@ -146,6 +150,7 @@ class Store:
                     "email": item["email"],
                     "mail_url": item["mail_url"],
                     "at": item["at"],
+                    "provider": provider,        # 供应商标记，用于分账核算
                     "status": "available",       # available | checking | assigned | exhausted | dead | disabled
                     "added_at": _now(),
                     "assigned_card": None,
@@ -169,12 +174,55 @@ class Store:
                 c[k] = c.get(k, 0) + 1
             return c
 
+    def provider_stats(self) -> list[dict[str, Any]]:
+        """
+        分供应商核算：谁供了多少、卖出多少、死了多少。
+
+        账单口径：
+          total     供货总数
+          sold      已发给用户（assigned）—— 通常按这个结算
+          dead      探活判定失效
+          exhausted 额度耗尽
+          available 还没卖的
+          bad_rate  (dead + exhausted) / total，坏号率；这批货质量如何一眼看到
+        """
+        agg: dict[str, dict[str, Any]] = {}
+        with self._lock:
+            for it in self._stock["items"]:
+                name = str(it.get("provider") or "")
+                a = agg.setdefault(name, {
+                    "provider": name, "total": 0, "available": 0, "checking": 0,
+                    "assigned": 0, "exhausted": 0, "dead": 0, "disabled": 0,
+                    "first_at": None, "last_at": None,
+                })
+                a["total"] += 1
+                st = it.get("status", "available")
+                a[st] = a.get(st, 0) + 1
+                t = it.get("added_at") or 0
+                if t:
+                    a["first_at"] = t if a["first_at"] is None else min(a["first_at"], t)
+                    a["last_at"] = t if a["last_at"] is None else max(a["last_at"], t)
+        out = []
+        for a in agg.values():
+            bad = a["dead"] + a["exhausted"]
+            a["sold"] = a["assigned"]
+            a["bad"] = bad
+            a["bad_rate"] = round(bad * 100.0 / a["total"], 1) if a["total"] else 0.0
+            out.append(a)
+        # 供货多的排前面
+        return sorted(out, key=lambda x: (-x["total"], x["provider"]))
+
     def list_stock(self, *, status: str | None = None, limit: int = 100,
-                   offset: int = 0, q: str | None = None) -> dict[str, Any]:
+                   offset: int = 0, q: str | None = None,
+                   provider: str | None = None) -> dict[str, Any]:
         with self._lock:
             rows = list(self._stock["items"])
         if status:
             rows = [r for r in rows if r.get("status") == status]
+        if provider is not None:
+            # 传空串 = 筛「未标记供应商」的老数据
+            want = provider.strip()
+            rows = [r for r in rows if str(r.get("provider") or "") == want]
         if q:
             qn = q.strip().lower()
             rows = [r for r in rows if qn in str(r.get("email", "")).lower()]
@@ -218,6 +266,7 @@ class Store:
         prefix: str = KEY_PREFIX,
         note: str = "api",
         batch: str = "",
+        provider: str = "",
     ) -> dict[str, Any]:
         """
         加货 API 的核心：导入库存，并为**每条实际新增的库存**生成一张卡密。
@@ -229,15 +278,19 @@ class Store:
         RLock 可重入，两步在同一把锁内完成，并发下卡密数与新增库存数保持一致。
         """
         batch = batch or ("api-" + time.strftime("%Y%m%d-%H%M%S"))
+        provider = str(provider or "").strip()[:60]
         with self._lock:
-            res = self.add_stock(text)
+            res = self.add_stock(text, provider=provider)
             cards: list[str] = []
             if res.get("added", 0) > 0:
                 cards = self.generate_cards(
-                    res["added"], prefix=prefix, note=note or "api", batch=batch)
+                    res["added"], prefix=prefix,
+                    note=note or ("api:" + provider if provider else "api"),
+                    batch=batch)
             res["cards"] = cards
             res["card_count"] = len(cards)
             res["batch"] = batch
+            res["provider"] = provider
         return res
 
     def generate_cards(self, count: int, *, prefix: str = KEY_PREFIX,
@@ -652,6 +705,7 @@ def _public_stock(it: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": it.get("id"),
         "email": it.get("email"),
+        "provider": it.get("provider") or "",
         "mail_url": it.get("mail_url"),
         "at_masked": _mask_at(it.get("at") or ""),
         "at_len": len(str(it.get("at") or "")),
