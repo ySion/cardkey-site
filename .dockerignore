@@ -1,0 +1,12 @@
+data/
+__pycache__/
+*.pyc
+*.log
+.env
+.git/
+.gitignore
+run.cmd
+test_*.py
+README.md
+Dockerfile
+docker-compose.yml

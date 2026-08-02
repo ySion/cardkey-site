@@ -1,0 +1,27 @@
+services:
+  cardkey:
+    build: .
+    image: cardkey-site:latest
+    container_name: cardkey-site
+    restart: unless-stopped
+    # 只绑到本机回环，外部一律经 nginx 反代 cdk.dstopology.com 进来，
+    # 不暴露到公网（这站会明文返回 accessToken）
+    ports:
+      - "127.0.0.1:8870:8870"
+    volumes:
+      # 库存 / 卡密持久化到宿主机，容器重建不丢数据
+      - ./data:/app/data
+    environment:
+      # 管理员账号密码、加货 API key 从 .env 读；不设则用代码内默认值（不安全）
+      ADMIN_USER: "${ADMIN_USER:-}"
+      ADMIN_PASS: "${ADMIN_PASS:-}"
+      ADMIN_PATH: "${ADMIN_PATH:-}"
+      CARDKEY_API_KEY: "${CARDKEY_API_KEY:-}"
+      # 探活是否开启 / 是否走代理（服务器在新加坡，直连 chatgpt 一般可达；不通再填代理）
+      CARDKEY_VERIFY: "${CARDKEY_VERIFY:-1}"
+    # 探活/兑换要访问 OpenAI，日志留一点方便排查
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

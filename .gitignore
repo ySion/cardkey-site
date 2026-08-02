@@ -1,0 +1,15 @@
+# 运行数据：库存(含 accessToken)和卡密，绝不能进仓库
+data/*.json
+data/*.tmp
+data/*.log
+data/*.png
+
+# 环境变量（管理员密码 / API key）
+.env
+
+# Python
+__pycache__/
+*.pyc
+
+# 本机脚本
+run.cmd

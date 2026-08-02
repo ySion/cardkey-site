@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%9B%A0%3C/text%3E%3C/svg%3E" />
+<title>后台 · 卡密提取</title>
+<style>
+  :root {
+    --bg:#f5f7fb; --panel:#ffffff; --panel2:#f8fafc; --border:#e4e9f2;
+    --text:#1a2233; --muted:#6b7789; --line:#eef1f6;
+    --accent:#2563eb; --accent-soft:#eff4ff;
+    --good:#16a34a; --good-soft:#ecfdf3;
+    --bad:#dc2626;  --bad-soft:#fef2f2;
+    --warn:#d97706; --warn-soft:#fffbeb;
+    --shadow:0 1px 2px rgba(16,24,40,.05), 0 6px 20px rgba(16,24,40,.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#0d1117; --panel:#151b24; --panel2:#1b222c; --border:#28313d;
+      --text:#e6ebf3; --muted:#8b97a8; --line:#232b36;
+      --accent:#4f8bff; --accent-soft:#16233b;
+      --good:#34d399; --good-soft:#12251d;
+      --bad:#f87171;  --bad-soft:#2a1618;
+      --warn:#fbbf24; --warn-soft:#2a2113;
+      --shadow:none;
+    }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-size:15px;
+         font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+  .wrap { max-width:min(1400px,96vw); margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:1.35rem; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:.85rem; margin-bottom:18px; }
+  .card { background:var(--panel); border:1px solid var(--border);
+          border-radius:14px; padding:18px; margin-bottom:16px; box-shadow:var(--shadow); }
+  label { display:block; font-size:.78rem; color:var(--muted); margin-bottom:6px; }
+  input, textarea, select {
+    background:var(--panel2); color:var(--text); border:1px solid var(--border);
+    border-radius:10px; padding:9px 12px; outline:none; font-size:.9rem;
+    font-family:inherit;
+  }
+  input:focus, textarea:focus, select:focus { border-color:var(--accent);
+    box-shadow:0 0 0 3px var(--accent-soft); }
+  textarea { width:100%; min-height:130px; resize:vertical;
+             font-family:ui-monospace,Consolas,monospace; font-size:.85rem; line-height:1.5; }
+  button { border:1px solid var(--border); background:var(--panel2); color:var(--text);
+           padding:8px 14px; border-radius:10px; cursor:pointer; font-size:.88rem; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .row + .row { margin-top:10px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns:1fr; } }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+           gap:10px; margin-bottom:16px; }
+  .stats > div { background:var(--panel); border:1px solid var(--border);
+                 border-radius:12px; padding:12px 16px; box-shadow:var(--shadow); }
+  .stats b { display:block; font-size:1.2rem; margin-top:3px; }
+  .meta { color:var(--muted); font-size:.8rem; }
+  table { width:100%; border-collapse:collapse; font-size:.84rem; }
+  th,td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--border); }
+  th { color:var(--muted); font-weight:600; font-size:.76rem; position:sticky; top:0;
+       background:var(--panel); }
+  .mono { font-family:ui-monospace,Consolas,monospace; }
+  .scroll { max-height:420px; overflow:auto; border:1px solid var(--border);
+            border-radius:10px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:.72rem;
+          border:1px solid var(--border); }
+  .pill.ok { color:var(--good); background:var(--good-soft); border-color:transparent; }
+  .pill.bad { color:var(--bad); background:var(--bad-soft); border-color:transparent; }
+  .pill.warn { color:var(--warn); background:var(--warn-soft); border-color:transparent; }
+  .toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%) translateY(10px);
+           background:var(--text); color:var(--bg); border:0; padding:11px 20px;
+           border-radius:10px; opacity:0; transition:.22s; pointer-events:none; max-width:88vw; }
+  .toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+  .login { max-width:360px; margin:14vh auto 0; }
+  .tabs { display:flex; gap:6px; margin-bottom:16px; flex-wrap:wrap; }
+  .tabs button.active { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .view { display:none; } .view.active { display:block; }
+</style>
+</head>
+<body>
+
+<!-- 登录 -->
+<div class="wrap login" id="login-view">
+  <div class="card">
+    <h1>后台登录</h1>
+    <div class="sub">卡密提取站管理</div>
+    <div class="row"><label style="margin:0">用户名</label></div>
+    <input id="u" style="width:100%" autocomplete="username" />
+    <div class="row" style="margin-top:12px"><label style="margin:0">密码</label></div>
+    <input id="p" type="password" style="width:100%" autocomplete="current-password"
+           onkeydown="if(event.key==='Enter')login()" />
+    <div class="row" style="margin-top:16px">
+      <button class="primary" onclick="login()">登录</button>
+      <span class="meta" id="login-msg"></span>
+    </div>
+  </div>
+</div>
+
+<!-- 主体 -->
+<div class="wrap" id="main-view" style="display:none">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <h1>卡密提取 · 后台</h1>
+      <div class="sub">补库存 · 生成卡密 · 查用量</div>
+    </div>
+    <div><button onclick="logout()">退出登录</button></div>
+  </div>
+
+  <div class="stats">
+    <div><span class="meta">库存可用</span><b id="s-avail">—</b></div>
+    <div><span class="meta">已发出</span><b id="s-assigned">—</b></div>
+    <div><span class="meta">死号</span><b id="s-dead" style="color:var(--bad)">—</b></div>
+    <div><span class="meta">额度耗尽</span><b id="s-exh" style="color:var(--warn)">—</b></div>
+    <div><span class="meta">库存总量</span><b id="s-total">—</b></div>
+    <div><span class="meta">卡密未用</span><b id="c-unused">—</b></div>
+    <div><span class="meta">卡密已用</span><b id="c-used">—</b></div>
+    <div><span class="meta">卡密总数</span><b id="c-total">—</b></div>
+  </div>
+
+  <div class="tabs">
+    <button class="active" data-v="v-stock" onclick="tab(this)">库存</button>
+    <button data-v="v-cards" onclick="tab(this)">卡密</button>
+  </div>
+
+  <!-- 库存 -->
+  <div class="view active" id="v-stock">
+    <div class="grid2">
+      <div class="card">
+        <label>补库存（一行一个：邮箱----邮件地址----AT）</label>
+        <textarea id="stock-text" spellcheck="false"
+          placeholder="abc@icloud.com----https://mail.example/xxx----eyJhbGciOi..."></textarea>
+        <div class="row">
+          <button class="primary" onclick="addStock()">导入库存</button>
+          <span class="meta">横杠 3 个以上都认（<span class="mono">----</span> 或 <span class="mono">-----</span>）；邮箱重复自动跳过</span>
+        </div>
+        <div class="meta" id="stock-msg" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <b>库存列表</b>
+          <span>
+            <select id="stock-filter" onchange="loadStock()">
+              <option value="">全部</option>
+              <option value="available">可用</option>
+              <option value="assigned">已发出</option>
+              <option value="dead">死号</option>
+              <option value="exhausted">额度耗尽</option>
+              <option value="disabled">已停用</option>
+            </select>
+            <input id="stock-q" placeholder="搜邮箱" style="width:150px" onkeydown="if(event.key==='Enter')loadStock()" />
+            <button onclick="loadStock()">刷新</button>
+            <button class="primary" id="btn-check" onclick="checkStock()"
+              title="主动巡检可用库存，把死号和额度耗尽的提前挑出来。&#10;兑换时也会自动探活，提前清一遍能让用户少等。">批量探活</button>
+          </span>
+        </div>
+        <div class="scroll" style="margin-top:10px">
+          <table>
+            <thead><tr><th>邮箱</th><th style="width:88px">状态</th>
+              <th style="width:150px">探活</th><th style="width:150px">绑定卡密</th></tr></thead>
+            <tbody id="stock-rows"><tr><td colspan="4" class="meta">加载中…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="meta" id="stock-meta" style="margin-top:8px"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 卡密 -->
+  <div class="view" id="v-cards">
+    <div class="grid2">
+      <div class="card">
+        <label>生成卡密</label>
+        <div class="row">
+          <input id="gen-count" type="number" min="1" max="5000" value="10" style="width:90px" />
+          <span class="meta">个</span>
+          <input id="gen-prefix" value="KM" style="width:80px" placeholder="前缀" />
+          <input id="gen-note" placeholder="备注（可选）" style="flex:1;min-width:120px" />
+        </div>
+        <div class="row">
+          <button class="primary" onclick="genCards()">生成</button>
+          <button onclick="copyGen()">复制刚生成的</button>
+        </div>
+        <textarea id="gen-out" class="mono" readonly style="margin-top:10px;min-height:110px"
+          placeholder="生成的卡密会出现在这里"></textarea>
+
+        <label style="margin-top:16px">或导入已有卡密（一行一个）</label>
+        <textarea id="imp-text" spellcheck="false" style="min-height:80px"></textarea>
+        <div class="row"><button onclick="importCards()">导入</button>
+          <span class="meta" id="imp-msg"></span></div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <b>卡密列表</b>
+          <span>
+            <select id="card-filter" onchange="loadCards()">
+              <option value="">全部</option>
+              <option value="unused">未使用</option>
+              <option value="used">已使用</option>
+              <option value="disabled">已禁用</option>
+            </select>
+            <input id="card-q" placeholder="搜卡密" style="width:150px" onkeydown="if(event.key==='Enter')loadCards()" />
+            <button onclick="loadCards()">刷新</button>
+          </span>
+        </div>
+        <div class="scroll" style="margin-top:10px">
+          <table>
+            <thead><tr><th style="width:180px">卡密</th><th style="width:80px">状态</th>
+              <th>绑定邮箱</th><th style="width:140px">使用时间</th></tr></thead>
+            <tbody id="card-rows"><tr><td colspan="4" class="meta">加载中…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="meta" id="card-meta" style="margin-top:8px"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  let lastGen = [];
+  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+  let tt=0;
+  function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');
+    clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600);}
+  function fmt(ts){ if(!ts) return '—';
+    try { return new Date(ts*1000).toLocaleString(); } catch(e){ return '—'; } }
+
+  async function api(url, opt) {
+    const r = await fetch(url, Object.assign({headers:{'Content-Type':'application/json'}}, opt||{}));
+    const d = await r.json().catch(()=>({}));
+    if (r.status === 401) { showLogin(); throw new Error('未登录'); }
+    if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
+    return d;
+  }
+
+  function showLogin(){ document.getElementById('login-view').style.display='';
+    document.getElementById('main-view').style.display='none'; }
+  function showMain(){ document.getElementById('login-view').style.display='none';
+    document.getElementById('main-view').style.display=''; refreshAll(); }
+
+  async function login() {
+    const u = document.getElementById('u').value.trim();
+    const p = document.getElementById('p').value;
+    document.getElementById('login-msg').textContent = '登录中…';
+    try {
+      await api('/api/admin/login', {method:'POST', body: JSON.stringify({username:u, password:p})});
+      document.getElementById('login-msg').textContent = '';
+      document.getElementById('p').value = '';
+      showMain();
+    } catch (e) {
+      document.getElementById('login-msg').textContent = e.message;
+    }
+  }
+  async function logout(){ try { await fetch('/api/admin/logout',{method:'POST'}); } catch(e){}
+    showLogin(); }
+
+  function tab(btn) {
+    document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+    document.getElementById(btn.dataset.v).classList.add('active');
+  }
+
+  async function refreshAll(){ await loadStats(); await loadStock(); await loadCards(); }
+
+  /** 探活列：verdict + 套餐 + 用量 + 时间；邮箱对不上单独标红 */
+  function checkCell(c) {
+    c = c || {};
+    if (!c.checked_at) return '<span class="meta">未检查</span>';
+    const map = {ok:['ok','正常'], exhausted:['warn','耗尽'],
+                 dead:['bad','死号'], transient:['warn','待重试']};
+    const [cls, label] = map[c.verdict] || ['', String(c.verdict || '?')];
+    const bits = [];
+    if (c.plan) bits.push(esc(c.plan));
+    if (c.used_percent != null) bits.push(Math.round(c.used_percent) + '%');
+    const warn = (c.email_match === false)
+      ? ' <span class="pill bad" title="上游返回的邮箱与库存不一致，这条数据有问题">邮箱不符</span>' : '';
+    return `<span class="pill ${cls}" title="${esc(c.detail||'')}&#10;${fmt(c.checked_at)}">${label}</span>`
+         + (bits.length ? ` <span class="meta">${bits.join(' · ')}</span>` : '') + warn;
+  }
+
+  async function checkStock() {
+    const btn = document.getElementById('btn-check');
+    const f = document.getElementById('stock-filter').value || 'available';
+    if (!confirm(`巡检状态为「${f}」的库存？\n会逐个请求 OpenAI，数量多时需要等一会。`)) return;
+    btn.disabled = true; btn.textContent = '探活中…';
+    try {
+      const d = await api('/api/admin/stock/check',
+        {method:'POST', body: JSON.stringify({status: f, limit: 300})});
+      const su = d.summary || {};
+      toast(`探活 ${d.total}：正常 ${su.ok||0} · 耗尽 ${su.exhausted||0} · 死号 ${su.dead||0} · 待重试 ${su.transient||0}`);
+      loadStats(); loadStock();
+    } catch(e) { toast('探活失败：' + e.message); }
+    finally { btn.disabled = false; btn.textContent = '批量探活'; }
+  }
+
+  async function loadStats() {
+    try {
+      const d = await api('/api/admin/stats');
+      document.getElementById('s-avail').textContent = d.stock.available ?? 0;
+      document.getElementById('s-assigned').textContent = d.stock.assigned ?? 0;
+      document.getElementById('s-dead').textContent = d.stock.dead ?? 0;
+      document.getElementById('s-exh').textContent = d.stock.exhausted ?? 0;
+      document.getElementById('s-total').textContent = d.stock.total ?? 0;
+      document.getElementById('c-unused').textContent = d.cards.unused ?? 0;
+      document.getElementById('c-used').textContent = d.cards.used ?? 0;
+      document.getElementById('c-total').textContent = d.cards.total ?? 0;
+    } catch(e) {}
+  }
+
+  async function addStock() {
+    const text = document.getElementById('stock-text').value;
+    if (!text.trim()) { toast('请先粘贴库存'); return; }
+    try {
+      const d = await api('/api/admin/stock/add', {method:'POST', body: JSON.stringify({text})});
+      let m = `导入 ${d.added} 条`;
+      if (d.skipped_dup) m += ` · 邮箱重复跳过 ${d.skipped_dup}`;
+      if (d.invalid) m += ` · 格式错误 ${d.invalid}`;
+      document.getElementById('stock-msg').innerHTML = esc(m) +
+        (d.invalid_lines && d.invalid_lines.length
+          ? '<br><span class="bad-t">错误行：</span>' +
+            d.invalid_lines.map(x=>`第 ${x.line} 行 ${esc(x.text)}`).join('<br>')
+          : '');
+      if (d.added) document.getElementById('stock-text').value = '';
+      toast(m); loadStats(); loadStock();
+    } catch(e) { toast('导入失败：' + e.message); }
+  }
+
+  async function loadStock() {
+    try {
+      const p = new URLSearchParams({limit:'300'});
+      const f = document.getElementById('stock-filter').value;
+      const q = document.getElementById('stock-q').value.trim();
+      if (f) p.set('status', f);
+      if (q) p.set('q', q);
+      const d = await api('/api/admin/stock?' + p);
+      document.getElementById('stock-rows').innerHTML = (d.items||[]).map(it=>{
+        const cls = {available:'ok', assigned:'warn', checking:'warn',
+                     exhausted:'warn', dead:'bad', disabled:'bad'}[it.status] || '';
+        const label = {available:'可用', assigned:'已发出', checking:'检查中',
+                       exhausted:'额度耗尽', dead:'死号', disabled:'已停用'}[it.status] || it.status;
+        return `<tr><td class="mono">${esc(it.email)}</td>
+          <td><span class="pill ${cls}">${label}</span></td>
+          <td>${checkCell(it.check)}</td>
+          <td class="mono meta">${esc(it.assigned_card||'—')}</td></tr>`;
+      }).join('') || '<tr><td colspan="4" class="meta">无数据</td></tr>';
+      document.getElementById('stock-meta').textContent =
+        `显示 ${(d.items||[]).length} / 共 ${d.total}`;
+    } catch(e) { document.getElementById('stock-meta').textContent = e.message; }
+  }
+
+  async function genCards() {
+    const count = Number(document.getElementById('gen-count').value||0);
+    if (!count) { toast('请输入数量'); return; }
+    try {
+      const d = await api('/api/admin/cards/generate', {method:'POST', body: JSON.stringify({
+        count, prefix: document.getElementById('gen-prefix').value.trim() || 'KM',
+        note: document.getElementById('gen-note').value.trim()})});
+      lastGen = d.keys || [];
+      document.getElementById('gen-out').value = lastGen.join('\n');
+      toast(`已生成 ${d.count} 个`);
+      loadStats(); loadCards();
+    } catch(e) { toast('生成失败：' + e.message); }
+  }
+
+  async function copyGen() {
+    if (!lastGen.length) { toast('还没有生成'); return; }
+    try { await navigator.clipboard.writeText(lastGen.join('\n')); toast(`已复制 ${lastGen.length} 个`); }
+    catch(e) { toast('复制失败，请手动全选'); }
+  }
+
+  async function importCards() {
+    const text = document.getElementById('imp-text').value;
+    if (!text.trim()) { toast('请先粘贴卡密'); return; }
+    try {
+      const d = await api('/api/admin/cards/import', {method:'POST', body: JSON.stringify({text})});
+      const m = `导入 ${d.added} · 重复 ${d.skipped_dup} · 无效 ${d.invalid}`;
+      document.getElementById('imp-msg').textContent = m;
+      if (d.added) document.getElementById('imp-text').value = '';
+      toast(m); loadStats(); loadCards();
+    } catch(e) { toast('导入失败：' + e.message); }
+  }
+
+  async function loadCards() {
+    try {
+      const p = new URLSearchParams({limit:'400'});
+      const f = document.getElementById('card-filter').value;
+      const q = document.getElementById('card-q').value.trim();
+      if (f) p.set('status', f);
+      if (q) p.set('q', q);
+      const d = await api('/api/admin/cards?' + p);
+      document.getElementById('card-rows').innerHTML = (d.items||[]).map(c=>{
+        const cls = c.status==='unused'?'ok':(c.status==='used'?'warn':'bad');
+        const label = {unused:'未使用',used:'已使用',disabled:'已禁用'}[c.status]||c.status;
+        return `<tr><td class="mono">${esc(c.key)}</td>
+          <td><span class="pill ${cls}">${label}</span></td>
+          <td class="mono meta">${esc(c.email||'—')}</td>
+          <td class="meta">${fmt(c.used_at)}</td></tr>`;
+      }).join('') || '<tr><td colspan="4" class="meta">无数据</td></tr>';
+      document.getElementById('card-meta').textContent =
+        `显示 ${(d.items||[]).length} / 共 ${d.total}`;
+    } catch(e) { document.getElementById('card-meta').textContent = e.message; }
+  }
+
+  // 启动时看看是否已登录
+  (async () => {
+    try {
+      const d = await fetch('/api/admin/me').then(r=>r.json());
+      if (d && d.admin) showMain(); else showLogin();
+    } catch(e) { showLogin(); }
+  })();
+</script>
+</body>
+</html>
