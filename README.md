@@ -11,7 +11,7 @@ run.cmd                     或   python server.py --host 127.0.0.1 --port 8870
 | | |
 |---|---|
 | 前台 | <http://127.0.0.1:8870> |
-| 后台 | <http://127.0.0.1:8870/ggbo> |
+| 后台 | <http://127.0.0.1:8870/ggbo>（路径可用 `ADMIN_PATH` 改） |
 | 管理员 | 环境变量 `ADMIN_USER` / `ADMIN_PASS`（不设则随机生成，启动日志里打印） |
 
 ## 用法
@@ -26,8 +26,8 @@ run.cmd                     或   python server.py --host 127.0.0.1 --port 8870
 
 ## 部署（Docker + Cloudflare）
 
-容器只绑 `127.0.0.1:8870`，公网流量一律经 nginx 反代进来 —— 这站会**明文返回
-accessToken**，绝不能直接把端口暴露到公网。
+容器不对公网暴露端口，流量一律经反代进来 —— 这站会**明文返回 accessToken**，
+绝不能把端口直接暴露到公网。下面以 Caddy 为例。
 
 ```bash
 git clone https://github.com/ySion/cardkey-site.git
@@ -123,69 +123,12 @@ docker compose start
 
 ## 开放 API
 
-给外部系统（发卡平台等）自动加货和查库存用。
+给外部系统（发卡平台等）对接用：**加货**（需 key）+ **查数量**（公开）+ **兑换**。
 
-### 加货（需静态 key）
+完整接口文档见 **[API.md](API.md)** —— 含请求/响应字段、错误码、curl 与 Python 示例。
 
-```
-POST /api/pub/stock
-Header: X-API-Key: <你的 CARDKEY_API_KEY>
-Body:   {"text": "邮箱----邮件地址----AT\n邮箱2----邮件地址2----AT2"}
-```
-
-上传 N 行 → 加 N 条库存 + **生成 N 张卡密**（数量对等）。重复邮箱自动跳过、不生成卡密，
-所以卡密数 = 真正新增的库存数。卡密**不预绑**到具体库存，兑换时才绑——这样某条货是死号时
-仍能探活换别的。
-
-响应：
-
-```json
-{
-  "ok": true,
-  "added": 2,            // 新增库存
-  "skipped_dup": 1,      // 邮箱重复跳过
-  "invalid": 1,          // 格式错误
-  "card_count": 2,       // 生成的卡密数（= added）
-  "cards": ["KM-XXXX-...", "KM-YYYY-..."],
-  "batch": "api-20260802-124045",
-  "stock": { ... }
-}
-```
-
-curl：
-
-```bash
-curl -X POST http://127.0.0.1:8870/api/pub/stock \
-  -H "X-API-Key: $CARDKEY_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"text":"a@icloud.com----https://mail/x----eyJ..."}'
-```
-
-可选参数：`prefix`（卡密前缀，默认 KM）、`note`、`batch`。
-key 也可放在 body 的 `api_key` 字段（但更建议用 header，别写进 URL）。
-
-### 查数量（公开，无需 key）
-
-```
-GET /api/pub/stats
-```
-
-```json
-{
-  "ok": true,
-  "available": 128,                          // 可直接售卖的可用库存
-  "stock": {"total":150,"available":128,"assigned":15,"dead":5,"exhausted":2,...},
-  "cards": {"total":150,"unused":135,"used":15}
-}
-```
-
-### key 管理
-
-静态 key 从环境变量 `CARDKEY_API_KEY` 读。**没设时会随机生成一个并打印在启动日志里**
-（重启就变），所以正式部署一定要设 env 固定下来。源码里不含任何可用密钥。
-
-> 加货接口鉴权错误时会固定延迟 0.4s，减缓暴力猜 key。对外务必配合 HTTPS，
-> 否则 key 会在链路上明文传输。
+> 调 API 记得带一个正常的 `User-Agent`：空 UA 和 Python 裸 `urllib` 的默认 UA
+> 会被 Cloudflare 拦掉（403 + `error code: 1010`）。
 
 ## 账号探活（防止发死号给顾客）
 
@@ -243,31 +186,36 @@ data/cards.json    卡密
 
 都是「写临时文件 + 原子替换」，进程被杀不会留半截 JSON。备份直接拷这两个文件。
 
-库存条目里预留了探活字段，等接账号探活时直接填：
+每条库存都带探活结果，兑换和后台巡检都会写进去：
 
 ```json
-"check": {"alive": null, "plan": null, "checked_at": null, "error": null}
+"check": {"verdict": "ok", "plan": "plus", "used_percent": 12.5,
+          "checked_at": 1785657944.4, "email_match": true, "detail": ""}
 ```
-
-`store.py` 里已经有 `stock_for_check()`（拿带 AT 的条目）和 `update_check()`（写回结果）两个钩子。
 
 ## 自测
 
-```
-python test_flow.py
+三套，都对着已启动的服务跑：
+
+```bash
+CARDKEY_VERIFY=0 python test_flow.py    # 兑换/幂等/库存状态机（28 项）
+python test_api.py                      # 开放 API：鉴权/去重/数量对等（15 项）
+python test_check.py                    # 探活防死号，用真账号+死号（22 项）
 ```
 
-对着已启动的服务跑，覆盖鉴权 / 补库存 / 发卡 / 兑换 / 幂等 / 库存耗尽 / 禁用卡 / 重复提交。
-当前 **28 项全通过**。
+`test_flow.py` 要用 `CARDKEY_VERIFY=0` 启动服务 —— 它用的是虚构 AT，开着探活会全被判死。
+凭据从 `ADMIN_USER` / `ADMIN_PASS` / `CARDKEY_API_KEY` 读。
 
 ## 安全须知
 
 这个站会**明文返回 accessToken**，默认只绑 `127.0.0.1`。
 
-要对外开放，至少得先做这三件事：
+对外开放前至少要做到：
 
-1. 前面加 HTTPS（Nginx/Caddy 反代），否则 AT 和卡密在链路上是明文
-2. 换掉写死的管理员密码，并给 `/ggbo` 加一层 IP 白名单或 Basic Auth
-3. 会话 token 现在存在内存里，重启即失效；多进程部署需要换成共享存储
+1. **前面加 HTTPS**（Caddy/Nginx 反代或 Cloudflare），否则 AT 和卡密在链路上是明文
+2. **设 `ADMIN_USER` / `ADMIN_PASS` / `CARDKEY_API_KEY`**，并用 `ADMIN_PATH` 把后台
+   换成随机路径 —— 源码里不含任何可用密钥，不设 env 会随机生成（重启就变）
+3. **源站防火墙只放行反代/Cloudflare 的 IP**，否则别人直连源站就绕过了所有防护
+4. 会话 token 存在内存里，重启即失效；多进程部署需要换成共享存储
 
-`--host 0.0.0.0` 启动时程序会打印一条提醒。
+`--host 0.0.0.0` 启动、或凭据用的是随机值时，程序都会打印提醒。
