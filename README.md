@@ -24,6 +24,64 @@ run.cmd                     或   python server.py --host 127.0.0.1 --port 8870
 
 **前台提取**：粘卡密（一行一个）→ 提取 → 一行一个结果，可整段复制或下载 txt。
 
+## 部署（Docker + Cloudflare）
+
+容器只绑 `127.0.0.1:8870`，公网流量一律经 nginx 反代进来 —— 这站会**明文返回
+accessToken**，绝不能直接把端口暴露到公网。
+
+```bash
+git clone https://github.com/ySion/cardkey-site.git
+cd cardkey-site
+cp .env.example .env && vi .env      # 填 ADMIN_PASS / CARDKEY_API_KEY
+docker compose up -d --build
+docker compose logs -f               # 看启动日志
+```
+
+`.env` 至少要填这几项（不填会随机生成，重启就变）：
+
+```
+ADMIN_USER=你的用户名
+ADMIN_PASS=强密码
+ADMIN_PATH=换个隐蔽路径          # 可选，默认 ggbo
+CARDKEY_API_KEY=ck_你的加货key
+```
+
+数据落在宿主机 `./data/`（volume 挂载），容器重建不丢。备份直接备份这个目录。
+
+### nginx 反代
+
+```nginx
+server {
+    listen 80;
+    server_name cdk.dstopology.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:8870;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # 兑换要逐个探活，一批卡可能跑上一分钟，超时给足
+        proxy_read_timeout  300s;
+        proxy_send_timeout  300s;
+    }
+}
+```
+
+服务端限流按真实访客 IP 算：优先读 `CF-Connecting-IP`，其次 `X-Forwarded-For`。
+
+### Cloudflare 设置（三条都要做）
+
+1. DNS 里 `cdk` 记录指向服务器 IP，**开橙云代理**
+2. SSL/TLS 模式设 **Full**（源站只有 80 时用 Flexible，但更推荐给源站配证书走 Full strict）
+3. **源站防火墙只放行 Cloudflare 回源 IP 段**，其余拒绝
+
+第 3 条最容易漏也最致命：不做的话，别人拿到源站 IP 就能绕过 Cloudflare 直连，
+HTTPS、WAF、限流全部失效，后台和加货 API 等于裸奔。
+
+> 后台路径建议用 `ADMIN_PATH` 换掉默认值，再在 Cloudflare 加一条只允许你自己 IP
+> 访问该路径的规则。
+
 ## 开放 API
 
 给外部系统（发卡平台等）自动加货和查库存用。
